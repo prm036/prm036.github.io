@@ -39,6 +39,8 @@ jobs:
           python3 - <<'PY'
           from html.parser import HTMLParser
           from pathlib import Path
+          import re
+          from html import unescape
 
           class Homepage(HTMLParser):
               def __init__(self):
@@ -72,6 +74,10 @@ jobs:
               parser.feed(homepage.read_text(encoding="utf-8"))
               rendered = " ".join(" ".join(parser.text).split())
               if "Praneeth Reddy Mallupally" not in rendered:
+                  html = homepage.read_text(encoding="utf-8")
+                  for tag in ("title", "h1", "h3"):
+                      for match in re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", html, re.I | re.S)[:4]:
+                          print(f"Rendered {tag}: {unescape(re.sub(r'<[^>]+>', ' ', match))!r}", flush=True)
                   errors.append("Portfolio name missing from rendered HTML")
               if "mailto:praneeth.mallupalli@gmail.com" not in parser.links:
                   errors.append("Correct email link missing from rendered HTML")
