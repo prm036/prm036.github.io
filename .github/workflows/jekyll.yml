@@ -36,12 +36,56 @@ jobs:
           JEKYLL_ENV: production
       - name: Check portfolio output
         run: |
-          test -s _site/index.html
-          test -s _site/assets/css/main.css
-          test -s _site/assets/css/fontawesome.css
-          test -s _site/assets/js/main.min.js
-          test -s _site/files/resume.pdf
-          grep -q 'Praneeth Reddy Mallupally' _site/index.html
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          class Homepage(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.text = []
+                  self.links = []
+
+              def handle_data(self, data):
+                  self.text.append(data)
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      self.links.append(dict(attrs).get("href", ""))
+
+          root = Path("_site")
+          errors = []
+          required = [
+              "index.html", "assets/css/main.css", "assets/css/fontawesome.css",
+              "assets/js/main.min.js", "files/resume.pdf", "images/profile.png",
+          ]
+          for path in required:
+              output = root / path
+              if output.is_file() and output.stat().st_size > 0:
+                  print(f"OK: {path} ({output.stat().st_size} bytes)", flush=True)
+              else:
+                  errors.append(f"Missing or empty: {path}")
+
+          homepage = root / "index.html"
+          if homepage.is_file():
+              parser = Homepage()
+              parser.feed(homepage.read_text(encoding="utf-8"))
+              rendered = " ".join(" ".join(parser.text).split())
+              if "Praneeth Reddy Mallupally" not in rendered:
+                  errors.append("Portfolio name missing from rendered HTML")
+              if "mailto:praneeth.mallupalli@gmail.com" not in parser.links:
+                  errors.append("Correct email link missing from rendered HTML")
+              if not any(link.endswith("/files/resume.pdf") for link in parser.links):
+                  errors.append("Resume link missing from rendered HTML")
+          resume = root / "files/resume.pdf"
+          if resume.is_file() and resume.read_bytes() != Path("files/resume.pdf").read_bytes():
+              errors.append("Published PDF does not match source PDF")
+          if errors:
+              for error in errors:
+                  print(f"::error::{error}", flush=True)
+              raise SystemExit(1)
+          print("Portfolio output verification passed")
+          PY
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         uses: actions/upload-pages-artifact@v5.0.0
