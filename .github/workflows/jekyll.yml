@@ -1,0 +1,112 @@
+name: Build and deploy AcademicPages
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: ruby/setup-ruby@v1.328.0
+        with:
+          ruby-version: '3.1'
+          bundler-cache: true
+      - name: Generate JavaScript
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build:js
+      - name: Build site
+        run: bundle exec jekyll build --baseurl ''
+        env:
+          JEKYLL_ENV: production
+      - name: Check portfolio output
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import re
+          from html import unescape
+
+          class Homepage(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.text = []
+                  self.links = []
+
+              def handle_data(self, data):
+                  self.text.append(data)
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "a":
+                      self.links.append(dict(attrs).get("href", ""))
+
+          root = Path("_site")
+          errors = []
+          required = [
+              "index.html", "assets/css/main.css", "assets/css/fontawesome.css",
+              "assets/js/main.min.js", "files/resume.pdf", "images/profile.png",
+          ]
+          for path in required:
+              output = root / path
+              if output.is_file() and output.stat().st_size > 0:
+                  print(f"OK: {path} ({output.stat().st_size} bytes)", flush=True)
+              else:
+                  errors.append(f"Missing or empty: {path}")
+
+          homepage = root / "index.html"
+          if homepage.is_file():
+              parser = Homepage()
+              parser.feed(homepage.read_text(encoding="utf-8"))
+              rendered = " ".join(" ".join(parser.text).split())
+              if "Praneeth Reddy Mallupalli" not in rendered:
+                  html = homepage.read_text(encoding="utf-8")
+                  for tag in ("title", "h1", "h3"):
+                      for match in re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", html, re.I | re.S)[:4]:
+                          print(f"Rendered {tag}: {unescape(re.sub(r'<[^>]+>', ' ', match))!r}", flush=True)
+                  errors.append("Portfolio name missing from rendered HTML")
+              if "mailto:praneeth.mallupalli@gmail.com" not in parser.links:
+                  errors.append("Correct email link missing from rendered HTML")
+              if not any(link.endswith("/files/resume.pdf") for link in parser.links):
+                  errors.append("Resume link missing from rendered HTML")
+          resume = root / "files/resume.pdf"
+          if resume.is_file() and resume.read_bytes() != Path("files/resume.pdf").read_bytes():
+              errors.append("Published PDF does not match source PDF")
+          if errors:
+              for error in errors:
+                  print(f"::error::{error}", flush=True)
+              raise SystemExit(1)
+          print("Portfolio output verification passed")
+          PY
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@v5.0.0
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
