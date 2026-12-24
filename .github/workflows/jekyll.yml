@@ -1,0 +1,62 @@
+name: Build and deploy AcademicPages
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: ruby/setup-ruby@v1.328.0
+        with:
+          ruby-version: '3.1'
+          bundler-cache: true
+      - name: Generate JavaScript
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build:js
+      - name: Build site
+        run: bundle exec jekyll build --baseurl ''
+        env:
+          JEKYLL_ENV: production
+      - name: Check portfolio output
+        run: |
+          test -s _site/index.html
+          test -s _site/assets/css/main.css
+          test -s _site/assets/css/fontawesome.css
+          test -s _site/assets/js/main.min.js
+          test -s _site/files/resume.pdf
+          grep -q 'Praneeth Reddy Mallupally' _site/index.html
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@v5.0.0
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
