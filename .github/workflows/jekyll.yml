@@ -73,7 +73,7 @@ jobs:
               parser = Homepage()
               parser.feed(homepage.read_text(encoding="utf-8"))
               rendered = " ".join(" ".join(parser.text).split())
-              if "Praneeth Reddy Mallupally" not in rendered:
+              if "Praneeth Reddy Mallupalli" not in rendered:
                   html = homepage.read_text(encoding="utf-8")
                   for tag in ("title", "h1", "h3"):
                       for match in re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", html, re.I | re.S)[:4]:
